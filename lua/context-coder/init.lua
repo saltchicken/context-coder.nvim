@@ -50,21 +50,22 @@ function M._execute_coder_headless(prompt, with_context)
 				return
 			end
 
-			-- Extract the JSON payload between the delimiters
-			local json_str = obj.stdout:match("===CODER_JSON_START===(.-)===CODER_JSON_END===")
+			-- Accumulate all operations from potentially multiple JSON blocks
+			local all_operations = {}
 
-			if not json_str then
-				vim.notify("No JSON payload detected. Raw Output:\n" .. obj.stdout, vim.log.levels.WARN)
-				return
+			-- Use gmatch to find EVERY instance of the JSON block
+			for json_str in obj.stdout:gmatch("===CODER_JSON_START===(.-)===CODER_JSON_END===") do
+				local ok, data = pcall(vim.json.decode, json_str)
+				if ok and data.operations then
+					for _, op in ipairs(data.operations) do
+						table.insert(all_operations, op)
+					end
+				else
+					vim.notify("Failed to parse a JSON payload. String was:\n" .. json_str, vim.log.levels.ERROR)
+				end
 			end
 
-			local ok, data = pcall(vim.json.decode, json_str)
-			if not ok then
-				vim.notify("Failed to parse JSON payload. String was:\n" .. json_str, vim.log.levels.ERROR)
-				return
-			end
-
-			if not data.operations or #data.operations == 0 then
+			if #all_operations == 0 then
 				-- DEBUGGING: If operations are empty, show the user exactly what the AI outputted before the JSON block
 				local raw_ai_text = obj.stdout:gsub("===CODER_JSON_START===.-===CODER_JSON_END===", "")
 				vim.notify(
@@ -75,7 +76,7 @@ function M._execute_coder_headless(prompt, with_context)
 			end
 
 			-- Apply the changes natively to Neovim buffers
-			for i, op in ipairs(data.operations) do
+			for i, op in ipairs(all_operations) do
 				local file_path = op.path
 				local new_text = op.new_text
 				local lines = vim.split(new_text, "\n", { plain = true })
@@ -102,7 +103,13 @@ function M._execute_coder_headless(prompt, with_context)
 				end
 			end
 
-			vim.notify("Review changes and use :wa to save them to disk.", vim.log.levels.INFO)
+			vim.notify(
+				string.format(
+					"Applied %d operation(s). Review changes and use :wa to save them to disk.",
+					#all_operations
+				),
+				vim.log.levels.INFO
+			)
 		end)
 	end)
 end
